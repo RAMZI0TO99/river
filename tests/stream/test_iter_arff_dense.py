@@ -106,10 +106,92 @@ def test_dense_instance_weights_do_not_become_features(weight: str) -> None:
         "1,plain,positive,{bogus}",
         "1,plain,positive,{5},extra",
         "1,plain,positive,",
+        "1,plain,positive, % ignored",
         "1,'plain' 'other',positive",
         r"1,'\x00',positive",
+        "1\tplain",
+        "1\tplain\tpositive\textra",
+        "1\t'unterminated\tpositive",
+        '1\t"unterminated\tpositive',
+        "1\t'plain'junk\tpositive",
+        "1\tplain text\tpositive",
+        "1\tplain\tpositive\t{bogus}",
+        "1\tplain\tpositive\t{5}\textra",
+        "1\t'plain' 'other'\tpositive",
+        "1\t\tpositive",
+        "1\t \tpositive",
+        "1\t\t'positive'",
+        "1,\t,positive",
+        "1,,positive",
     ],
 )
 def test_malformed_dense_rows_raise_instead_of_misaligning_fields(row: str) -> None:
     with pytest.raises(ValueError):
         list(stream.iter_arff(io.StringIO(HEADER + row + "\n")))
+
+
+@pytest.mark.parametrize("separator", [",", "\t"])
+def test_dense_numeric_delimiters(separator: str) -> None:
+    header = "@relation demo\n@attribute a numeric\n@attribute b numeric\n@data\n"
+    row = separator.join(["1.5", "2.5"])
+    assert list(stream.iter_arff(io.StringIO(header + row + "\n"))) == [
+        ({"a": 1.5, "b": 2.5}, None)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("row", "expected_text", "expected_label"),
+    [
+        ("1\tplain\tpositive", "plain", "positive"),
+        ("1\t plain\t positive", "plain", "positive"),
+        ("1 \t plain \t positive", "plain", "positive"),
+        ("\t1\tplain\tpositive\t", "plain", "positive"),
+        ("1\t'hello, world'\tpositive", "hello, world", "positive"),
+        ("1\t'hello\tworld'\tpositive", "hello\tworld", "positive"),
+        ('1\t"hello world"\tnegative', "hello world", "negative"),
+        ("1\t'?'\tpositive", "?", "positive"),
+        ("1\tplain\tpositive % ignored", "plain", "positive"),
+        ("1\tplain\tpositive\t% ignored", "plain", "positive"),
+        ("1\tplain\tpositive\t\t% ignored", "plain", "positive"),
+        ("1\tplain\tpositive\t \t% ignored", "plain", "positive"),
+        ("1,plain,positive\t\t% ignored", "plain", "positive"),
+        ("1,plain,positive\t \t% ignored", "plain", "positive"),
+        ("1\tplain\tpositive\t{0.5} % ignored", "plain", "positive"),
+        ("1\tplain\tpositive\t{0.5}\t% ignored", "plain", "positive"),
+        ("1\tplain\tpositive\t{0.5}\t\t% ignored", "plain", "positive"),
+        ("1\t''\tpositive", "", "positive"),
+        ('1\t""\tpositive', "", "positive"),
+        ("1\t'it\\'s\there'\tpositive", "it's\there", "positive"),
+        ("1\t'it\\'s\\there'\tpositive", "it's\there", "positive"),
+        ("1\t,\tplain\t,\tpositive", "plain", "positive"),
+        ("1\tplain,positive", "plain", "positive"),
+        ("1,plain\tpositive", "plain", "positive"),
+        ("1,'hello\tworld',positive", "hello\tworld", "positive"),
+    ],
+)
+def test_dense_tab_delimited_rows_are_parsed(
+    row: str, expected_text: str, expected_label: str
+) -> None:
+    dataset = stream.iter_arff(io.StringIO(HEADER + row + "\n"), target="label")
+
+    assert list(dataset) == [({"amount": 1.0, "text": expected_text}, expected_label)]
+
+
+def test_dense_tab_missing_feature_is_omitted() -> None:
+    dataset = stream.iter_arff(io.StringIO(HEADER + "?\tplain\tpositive\n"), target="label")
+
+    assert list(dataset) == [({"text": "plain"}, "positive")]
+
+
+@pytest.mark.parametrize("target", ["label", ["label"]])
+def test_dense_tab_missing_target_is_none(target: str | list[str]) -> None:
+    dataset = stream.iter_arff(io.StringIO(HEADER + "1\tplain\t?\n"), target=target)
+    expected: typing.Any = {"label": None} if isinstance(target, list) else None
+
+    assert list(dataset) == [({"amount": 1.0, "text": "plain"}, expected)]
+
+
+def test_single_attribute_row_with_tab_raises() -> None:
+    header = "@relation single\n@attribute a numeric\n@data\n"
+    with pytest.raises(ValueError):
+        list(stream.iter_arff(io.StringIO(header + "1\t2\n")))

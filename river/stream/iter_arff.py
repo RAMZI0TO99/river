@@ -18,9 +18,8 @@ if typing.TYPE_CHECKING:
 
 _ESCAPE_PATTERN = re.compile(r"\\([0-9]{1,3}|u[0-9a-f]{4}|.)")
 _DENSE_VALUE_PATTERN = re.compile(
-    r"""\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[^\s,'"%{}]+|\{[^{}]*\})\s*(,|(?=%|$))"""
+    r"""('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[^\s,'"%{}]+|\{[^{}]*\})(?:([ \t]*,[ \t]*|[ ]*\t[ ]*(?![ \t]*(?:%|$)))|[ \t]*(?=%|$))"""
 )
-_DENSE_UNQUOTED_PATTERN = re.compile(r"""\s*[^\s,'"%{}]+\s*(?:,\s*[^\s,'"%{}]+\s*)*""")
 _ESCAPES = {
     "\\": "\\",
     '"': '"',
@@ -65,16 +64,30 @@ def _parse_quoted_value(value: str) -> str:
 
 
 def _parse_dense_row(row: str, n_attrs: int) -> list[str]:
-    if row.count(",") == n_attrs - 1 and "%" not in row and "{" not in row and "}" not in row:
+    if (
+        "\t" not in row
+        and row.count(",") == n_attrs - 1
+        and "%" not in row
+        and "{" not in row
+        and "}" not in row
+    ):
         values = row.split(",")
-        if " " not in row and "\t" not in row:
+        if " " not in row:
             return values
         return [value.strip() for value in values]
-    if _DENSE_UNQUOTED_PATTERN.fullmatch(row):
-        values = [value.strip() for value in row.split(",")]
-        if len(values) != n_attrs:
-            raise ValueError
-        return values
+    if (
+        "," not in row
+        and "'" not in row
+        and '"' not in row
+        and row.count("\t") == n_attrs - 1
+        and "%" not in row
+        and "{" not in row
+        and "}" not in row
+    ):
+        values = row.split("\t")
+        if " " not in row:
+            return values
+        return [value.strip() for value in values]
     values = []
     position = 0
     while True:
@@ -83,7 +96,7 @@ def _parse_dense_row(row: str, n_attrs: int) -> list[str]:
             raise ValueError
         values.append(match[1])
         position = match.end()
-        if match[2] != ",":
+        if match[2] is None:
             break
     if len(values) == n_attrs + 1 and values[-1].startswith("{"):
         float(values.pop()[1:-1])
