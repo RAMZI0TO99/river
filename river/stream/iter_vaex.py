@@ -8,8 +8,14 @@ from river import base
 
 def iter_vaex(
     X: vaex.dataframe.DataFrame,
-    y: str | vaex.expression.Expression | None = None,
-    features: list[str] | vaex.expression.Expression | None = None,
+    y: str
+    | list[str]
+    | vaex.expression.Expression
+    | list[vaex.expression.Expression]
+    | None = None,
+    features: (
+        str | list[str] | vaex.expression.Expression | list[vaex.expression.Expression] | None
+    ) = None,
 ) -> base.typing.Stream:
     """Yield rows from a ``vaex.DataFrame``.
 
@@ -24,26 +30,37 @@ def iter_vaex(
         specifying in `y` are ignored.
 
     """
-    features = _ensure_strings_from_expressions(features)
-    feature_names = features or X.get_column_names()
+    resolved_features: list[str] = (
+        [name for name in _ensure_list(_ensure_strings_from_expressions(features)) if name]
+        if features is not None
+        else []
+    )
+    feature_names: list[str] = resolved_features or X.get_column_names()
 
-    if y:
-        y = _ensure_strings_from_expressions(y)
-        y = _ensure_list(y)
-        feature_names = [feat for feat in feature_names if feat not in y]
+    target_names: list[str] = (
+        [name for name in _ensure_list(_ensure_strings_from_expressions(y)) if name]
+        if y is not None
+        else []
+    )
+    if target_names:
+        feature_names = [feat for feat in feature_names if feat not in target_names]
 
-    multioutput = len(y) > 1  # type: ignore[arg-type]
-
-    if multioutput:
+    if not target_names:
         for i in range(len(X)):
             yield (
                 {key: X.evaluate(key, i, i + 1)[0] for key in feature_names},
-                {key: X.evaluate(key, i, i + 1)[0] for key in y},  # type: ignore[union-attr]
+                None,
             )
-
-    else:
+    elif len(target_names) > 1:
         for i in range(len(X)):
             yield (
                 {key: X.evaluate(key, i, i + 1)[0] for key in feature_names},
-                X.evaluate(y[0], i, i + 1)[0],  # type: ignore[index]
+                {key: X.evaluate(key, i, i + 1)[0] for key in target_names},
+            )
+    else:
+        target_name = target_names[0]
+        for i in range(len(X)):
+            yield (
+                {key: X.evaluate(key, i, i + 1)[0] for key in feature_names},
+                X.evaluate(target_name, i, i + 1)[0],
             )
